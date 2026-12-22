@@ -126,7 +126,7 @@ def resize_grid(grid, target_cols, target_pixel_rows):
     return new_grid
 
 
-def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220, dither=False):
+def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220, dither=False, outline=True):
     """Generate a pixel-art-optimized reference image, then convert to design.
 
     Provider auto-detected from key prefix or set explicitly:
@@ -306,31 +306,78 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         tmp_path = tmp.name
 
     print(f"Converting to {target_cols}×{target_pixel_rows} pixel grid …", file=sys.stderr)
-    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold, dither, name=description)
+    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold, dither, name=description, outline=outline)
     _os.unlink(tmp_path)
 
 
-def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200, dither=False, name=None):
+def add_outline_to_grid(grid_rows, palette_map, bg_char='.'):
+    """Post-quantization outline injection.
+
+    For each foreground pixel bordering a differently-coloured foreground
+    pixel, replace it with the darkest colour in the current palette.
+    Approximates the hand-drawn near-black outline that makes the AFK goblin
+    readable at small sizes. No extra palette entry is added — the existing
+    darkest colour is promoted to the outline role. Skip with --no-outline.
+    """
+    if not grid_rows or not palette_map:
+        return grid_rows
+
+    def luminance(r, g, b):
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
+    outline_letter = min(palette_map, key=lambda l: luminance(*palette_map[l]))
+    rows = len(grid_rows)
+    cols = max(len(r) for r in grid_rows) if grid_rows else 0
+    grid = [[c for c in row] + [bg_char] * (cols - len(row)) for row in grid_rows]
+    new_grid = [row[:] for row in grid]
+
+    for y in range(rows):
+        for x in range(cols):
+            c = grid[y][x]
+            if c == bg_char:
+                continue
+            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < rows and 0 <= nx < cols:
+                    nc = grid[ny][nx]
+                    if nc != bg_char and nc != c:
+                        new_grid[y][x] = outline_letter
+                        break
+
+    return [''.join(row) for row in new_grid]
+
+
+def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200, dither=False, name=None, outline=True):
     """Convert any image to mascot design format via PIL color quantization.
 
     Steps:
-      1. Resize image to target_cols × target_pixel_rows pixels (LANCZOS)
+      1. Resize to target_cols × target_pixel_rows
+           Downscale → MedianFilter pre-smooth + LANCZOS (edge-preserving)
+           Upscale   → NEAREST (preserves pixel-art hard edges; e.g. CheezOne 16×16)
       2. Near-white / low-alpha pixels → transparent '.'
       3. Quantize remaining pixels into n_colors palette entries (median-cut)
-      4a. (default)  Nearest-neighbor: map each fg pixel to its closest palette entry
-      4b. (--dither) Floyd-Steinberg: quantize with error diffusion across the grid,
-          simulating gradients by mixing adjacent palette colors spatially.
-          Use with --colors 16 or higher for best results on photographs.
-      5. Print design file to stdout
+      4a. (default)  Nearest-neighbor per pixel to closest palette entry
+      4b. (--dither) Floyd-Steinberg error diffusion across the grid
+      5. (default)  Outline injection: border pixels → darkest palette colour
+           Skip with --no-outline
+      6. Print design file to stdout
     """
     try:
-        from PIL import Image
+        from PIL import Image, ImageFilter
         import math
     except ImportError:
         sys.exit("Pillow required for --from-image: pip install pillow")
 
     img = Image.open(image_path).convert("RGBA")
-    img = img.resize((target_cols, target_pixel_rows), Image.LANCZOS)
+    downscaling = (target_cols < img.width or target_pixel_rows < img.height)
+    if downscaling:
+        # MedianFilter groups similar-colour regions so the quantizer sees
+        # clean flat fills rather than gradient noise.
+        img = img.convert("RGB").filter(ImageFilter.MedianFilter(size=3)).convert("RGBA")
+        img = img.resize((target_cols, target_pixel_rows), Image.LANCZOS)
+    else:
+        # Upscaling pixel-art (e.g. CheezOne 16×16): NEAREST preserves hard edges.
+        img = img.resize((target_cols, target_pixel_rows), Image.NEAREST)
     raw = img.tobytes()
     rgba = [(raw[i], raw[i+1], raw[i+2], raw[i+3]) for i in range(0, len(raw), 4)]
 
@@ -399,6 +446,9 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
                     r, g, b, _ = rgba[idx]
                     row.append(nearest(r, g, b))
             grid_rows.append("".join(row))
+
+    if outline:
+        grid_rows = add_outline_to_grid(grid_rows, palette_map)
 
     label = name if name else Path(image_path).stem
     print(f"# {label} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
@@ -549,6 +599,9 @@ def main():
     dither = "--dither" in args
     if dither:
         args.remove("--dither")
+    no_outline = "--no-outline" in args
+    if no_outline:
+        args.remove("--no-outline")
     target_size = None
 
     quality = pop_flag("--quality")
@@ -568,7 +621,7 @@ def main():
     if description:
         if not target_size:
             target_size = (48, 40)
-        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold, dither)
+        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=not no_outline)
         return
 
     # Mode: image → design
@@ -576,7 +629,7 @@ def main():
     if image_path:
         if not target_size:
             target_size = (48, 40)   # default: 48 cols × 20 terminal rows
-        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither)
+        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=not no_outline)
         return
 
     # Mode: export design to PNG file (used by mascot preview via chafa)

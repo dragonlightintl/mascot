@@ -122,6 +122,17 @@ EOF
     ${EDITOR:-nano} "$file"
     ;;
 
+  sprite)
+    # mascot sprite "<description>" — native pixel-art via CheezOne sprite generator
+    # Generates 16×16 at source, upscaled with nearest-neighbour to 64×32 (16bit quality).
+    # Requires MASCOT_IMAGE_API_KEY=hf_... (HuggingFace free tier).
+    if [ -z "$2" ]; then echo 'Usage: mascot sprite "<description>" [--out <name>]' >&2; exit 1; fi
+    desc="$2"; shift 2
+    MASCOT_IMAGE_MODEL="CheezOne/pixel-art-sprite-generator-16x16" \
+    MASCOT_IMAGE_PROVIDER="huggingface" \
+      exec "$0" create "$desc" --quality 16bit "$@"
+    ;;
+
   create|generate)
     if [ -z "$2" ]; then
       echo "Usage: mascot create <description> [--quality 16bit] [--out <name>]" >&2
