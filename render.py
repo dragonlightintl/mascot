@@ -133,13 +133,17 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
       MASCOT_IMAGE_API_KEY   API key (falls back to OPENAI_API_KEY)
       MASCOT_IMAGE_API_BASE  Override base URL
       MASCOT_IMAGE_MODEL     Override model
-      MASCOT_IMAGE_PROVIDER  Force provider: openai | huggingface
+      MASCOT_IMAGE_PROVIDER  Force provider: openai | huggingface | fal-ai | pollinations
 
-    Auto-detection from key prefix (no config needed):
-      hf_...     → HuggingFace  FLUX.1-schnell (free tier)
-      nvapi-...  → NVIDIA NIM   (OpenAI-compatible; note: NIM has no image models currently)
-      sk-...     → OpenAI       dall-e-3
-      sk-or-...  → OpenRouter   (OpenAI-compatible images endpoint)
+    Zero-spend default (no key required):
+      (no key)   → Pollinations.ai  FLUX, completely free, no signup
+
+    Auto-detection from key prefix:
+      fal_...:.. → fal-ai     direct fal.run (LoRA support, pay-per-use)
+      hf_...     → HuggingFace router (requires HF PRO for FLUX)
+      nvapi-...  → NVIDIA NIM (OpenAI-compatible)
+      sk-...     → OpenAI    dall-e-3
+      sk-or-...  → OpenRouter
 
     HuggingFace uses a different API (raw binary response, inputs field).
     All others use the OpenAI /v1/images/generations schema.
@@ -154,18 +158,13 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
     api_key = (_os.environ.get("MASCOT_IMAGE_API_KEY")
                or _os.environ.get("OPENAI_API_KEY", ""))
 
-    if not api_key:
-        sys.exit(
-            "No API key found for mascot create.\n"
-            "Set MASCOT_IMAGE_API_KEY or OPENAI_API_KEY, or add to ~/.config/mascot/.env\n"
-            "HuggingFace free tier: MASCOT_IMAGE_API_KEY=hf_...\n"
-            "OpenAI:                MASCOT_IMAGE_API_KEY=sk-...\n"
-        )
-
-    # Detect provider from key prefix unless overridden
+    # Detect provider from key prefix unless overridden.
+    # No key → pollinations (zero-spend, no signup required).
     explicit_provider = _os.environ.get("MASCOT_IMAGE_PROVIDER", "").lower()
     if explicit_provider:
         provider = explicit_provider
+    elif not api_key:
+        provider = "pollinations"  # zero-spend default
     elif api_key.startswith("hf_"):
         provider = "huggingface"
     elif api_key.startswith("nvapi-"):
@@ -173,7 +172,7 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
     elif api_key.startswith("sk-or-"):
         provider = "openai"   # OpenRouter uses OpenAI-compatible schema
     elif ":" in api_key:
-        provider = "fal-ai"   # fal.ai key format: uuid:hex (contains colon)
+        provider = "fal-ai"   # fal.ai key format: contains colon (uuid:hex or fal_sk_...:hex)
     else:
         provider = "openai"
 
@@ -191,7 +190,39 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
 
     print(f"Generating reference: {description!r} [{provider}] …", file=sys.stderr)
 
-    if provider == "huggingface":
+    if provider == "pollinations":   # zero-spend: no key required
+        import subprocess as _sp
+        import urllib.parse as _up
+
+        poll_model = _os.environ.get("MASCOT_IMAGE_MODEL", "flux")
+        poll_seed  = _os.environ.get("MASCOT_IMAGE_SEED",  "42")
+        encoded    = _up.quote(full_prompt)
+        req_url    = (
+            f"https://image.pollinations.ai/prompt/{encoded}"
+            f"?width=1024&height=1024&nologo=true"
+            f"&model={poll_model}&seed={poll_seed}"
+        )
+        # Log a truncated URL (prompt can be long)
+        print(f"  \u2192 {req_url[:72]}\u2026", file=sys.stderr)
+        result = _sp.run(
+            ["curl", "-sL", req_url, "--max-time", "120"],
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            sys.exit(f"curl error: {result.stderr.decode()}")
+        img_bytes = result.stdout
+        # Validate it's an image (Pollinations returns JPEG or PNG)
+        if img_bytes[:4] not in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+            try:
+                err = json.loads(img_bytes)
+                sys.exit(f"Pollinations error: {err}")
+            except Exception:
+                sys.exit(
+                    f"Pollinations: unexpected response "
+                    f"({len(img_bytes)} bytes): {img_bytes[:80]!r}"
+                )
+
+    elif provider == "huggingface":
         import subprocess as _sp
         import base64 as _b64
 
