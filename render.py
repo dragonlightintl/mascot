@@ -212,7 +212,7 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
             sys.exit(f"curl error: {result.stderr.decode()}")
         img_bytes = result.stdout
         # Validate it's an image (Pollinations returns JPEG or PNG)
-        if img_bytes[:4] not in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+        if img_bytes[:4] not in (b'\x89PNG', b'GIF8', b'RIFF') and img_bytes[:3] != b'\xff\xd8\xff':
             try:
                 err = json.loads(img_bytes)
                 sys.exit(f"Pollinations error: {err}")
@@ -300,7 +300,7 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         raw = _curl_post(req_url, f"Bearer {api_key}", req_body)
 
         # Response is either raw binary or JSON with a URL/b64 field
-        if raw[:4] in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+        if raw[:4] in (b'\x89PNG', b'GIF8', b'RIFF') or raw[:3] == b'\xff\xd8\xff':
             img_bytes = raw
         else:
             try:
@@ -378,7 +378,7 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         print(f"  → {req_url}", file=sys.stderr)
         raw = _fal_post(req_url, req_body)
 
-        if raw[:4] in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+        if raw[:4] in (b'\x89PNG', b'GIF8', b'RIFF') or raw[:3] == b'\xff\xd8\xff':
             img_bytes = raw
         else:
             try:
