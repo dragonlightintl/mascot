@@ -57,11 +57,19 @@ case "$1" in
     ;;
 
   preview)
-    # Kitty graphics protocol inline display.
-    # Requires allow-passthrough in tmux: set -g allow-passthrough on
+    # Display design as inline image. Uses chafa (best quality) if installed,
+    # else falls back to Python Kitty protocol implementation.
+    # In tmux: requires 'set -g allow-passthrough on' in ~/.tmux.conf
     if [ -z "$2" ]; then echo "Usage: mascot preview <name>" >&2; exit 1; fi
     name="$2"; shift 2
-    MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --preview "$@"
+    if command -v chafa >/dev/null 2>&1; then
+      tmpfile=$(mktemp /tmp/mascot-preview-XXXXX.png)
+      trap 'rm -f "$tmpfile"' EXIT INT TERM
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --export-png "$tmpfile" \
+        && chafa --format kitty --size=80x40 "$tmpfile"
+    else
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --preview "$@"
+    fi
     ;;
 
   edit)

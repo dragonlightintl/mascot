@@ -175,11 +175,16 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
     else:
         provider = "openai"
 
-    # Pixel-art-optimized prompt
+    # Pixel-art-optimized prompt — composition first, then style
+    # 'single … left side profile' prevents symmetric/multi-subject compositions
+    # 'isolated on plain white background' ensures clean bg removal
     full_prompt = (
-        f"{description}, flat colors, solid fills, clean white background, centered, "
-        "bold outlines, simple pixel art style, no gradients, no shadows, no texture, "
-        "vector icon style, 2D, vibrant"
+        f"single {description}, left side profile view, "
+        "isolated on plain white background, one subject only, "
+        "no background detail, strong clear silhouette, "
+        "flat colors, solid color fills, bold black outlines, "
+        "simple pixel art sprite style, no gradients, no shadows, "
+        "no texture, 2D, vibrant colors"
     )
 
     print(f"Generating reference: {description!r} [{provider}] …", file=sys.stderr)
@@ -572,6 +577,21 @@ def main():
         if not target_size:
             target_size = (48, 40)   # default: 48 cols × 20 terminal rows
         image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither)
+        return
+
+    # Mode: export design to PNG file (used by mascot preview via chafa)
+    export_png_path = pop_flag("--export-png")
+    if export_png_path:
+        design_arg = args[0] if args else sys.exit("Usage: render.py <name> --export-png <path>")
+        path = Path(design_arg)
+        if not path.exists():
+            path = get_designs_dir() / f"{design_arg}.txt"
+        if not path.exists():
+            sys.exit(f"Design not found: {design_arg}")
+        img = design_to_png(path, scale=12, transparent=False)
+        if img is None:
+            sys.exit("No pixel grid found in design file")
+        img.save(export_png_path, format="PNG")
         return
 
     preview = "--preview" in args
