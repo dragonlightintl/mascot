@@ -126,6 +126,68 @@ def resize_grid(grid, target_cols, target_pixel_rows):
     return new_grid
 
 
+def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220):
+    """Generate a pixel-art-optimized reference image via OpenAI Images API, then convert.
+
+    Prompts the generator for flat colors, clean background, and bold outlines —
+    the properties that make PIL quantization produce clean pixel art.
+    Requires OPENAI_API_KEY in environment.
+    """
+    import urllib.request
+    import urllib.error
+    import json
+    import tempfile
+    import os as _os
+
+    api_key = _os.environ.get("OPENAI_API_KEY", "")
+    if not api_key:
+        sys.exit("OPENAI_API_KEY is required for mascot create. Set it in your environment.")
+
+    # Pixel-art-optimized prompt wrapper
+    full_prompt = (
+        f"{description}, flat colors, solid fills, clean white background, centered, "
+        "bold black outlines, simple pixel art style, no gradients, no shadows, no texture, "
+        "vector icon style, 2D, symmetrical, vibrant"
+    )
+
+    payload = json.dumps({
+        "model": "dall-e-3",
+        "prompt": full_prompt,
+        "n": 1,
+        "size": "1024x1024",
+        "quality": "standard",
+        "response_format": "b64_json",
+    }).encode()
+
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/images/generations",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    )
+
+    print(f"Generating reference image for: {description!r} …", file=sys.stderr)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            result = json.load(resp)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")
+        sys.exit(f"OpenAI API error {e.code}: {body}")
+
+    import base64
+    img_bytes = base64.b64decode(result["data"][0]["b64_json"])
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp.write(img_bytes)
+        tmp_path = tmp.name
+
+    print(f"Converting to {target_cols}×{target_pixel_rows} pixel grid …", file=sys.stderr)
+    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold)
+    _os.unlink(tmp_path)
+
+
 def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200):
     """Convert any image to mascot design format via PIL color quantization.
 
@@ -262,6 +324,14 @@ def main():
     if size:
         w, h = size.lower().split("x")
         target_size = (int(w), int(h) * 2)
+
+    # Mode: text prompt → AI reference image → design
+    description = pop_flag("--create")
+    if description:
+        if not target_size:
+            target_size = (48, 40)
+        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold)
+        return
 
     # Mode: image → design
     image_path = pop_flag("--from-image")

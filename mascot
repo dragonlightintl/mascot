@@ -19,6 +19,10 @@
 MASCOT_DIR="${MASCOT_DIR:-$HOME/.config/mascot}"
 RENDERER="${MASCOT_RENDERER:-$HOME/.local/share/mascot/render.py}"
 
+# Optional env file — place OPENAI_API_KEY=... here for mascot create
+# shellcheck disable=SC1091
+[ -f "$MASCOT_DIR/.env" ] && . "$MASCOT_DIR/.env"
+
 case "$1" in
   ""|list)
     echo "Available designs:"
@@ -37,8 +41,8 @@ case "$1" in
     echo "  mascot <name> --quality 16bit   render at named quality (8bit/16bit/32bit/64bit)"
     echo "  mascot edit <name>              open in \$EDITOR"
     echo "  mascot new <name>              scaffold a new 24×20 blank"
-    echo "  mascot from-image <img> --quality 16bit          convert photo → design"
-    echo "  mascot from-image <img> --quality 16bit --out name  convert + save + render"
+    echo "  mascot create \"dragon\" --quality 16bit --out dragon  text → AI image → pixel art"
+    echo "  mascot from-image <img> --quality 16bit --out name   photo → pixel art"
     echo "  mascot chafa <image>            convert image (needs: brew install chafa)"
     ;;
 
@@ -98,6 +102,38 @@ EOF
     ${EDITOR:-nano} "$file"
     ;;
 
+  create|generate)
+    if [ -z "$2" ]; then
+      echo "Usage: mascot create <description> [--quality 16bit] [--out <name>]" >&2
+      exit 1
+    fi
+    description="$2"; shift 2
+    out_name=""
+    rflags=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--out" ]; then
+        out_name="$2"; shift 2
+      else
+        rflags="$rflags $1"; shift
+      fi
+    done
+    if [ -n "$out_name" ]; then
+      outfile="$MASCOT_DIR/$out_name.txt"
+      _tmp=$(mktemp)
+      # shellcheck disable=SC2086
+      if MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --create "$description" $rflags > "$_tmp"; then
+        mv "$_tmp" "$outfile"
+        echo "Saved → $outfile" >&2
+        MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$out_name"
+      else
+        rm -f "$_tmp"; exit 1
+      fi
+    else
+      # shellcheck disable=SC2086
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --create "$description" $rflags
+    fi
+    ;;
+
   from-image)
     if [ -z "$2" ]; then
       echo "Usage: mascot from-image <image> [--quality 16bit] [--colors N] [--out <name>]" >&2
@@ -115,10 +151,15 @@ EOF
     done
     if [ -n "$out_name" ]; then
       outfile="$MASCOT_DIR/$out_name.txt"
+      _tmp=$(mktemp)
       # shellcheck disable=SC2086
-      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --from-image "$image" $rflags > "$outfile"
-      echo "Saved → $outfile" >&2
-      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$out_name"
+      if MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --from-image "$image" $rflags > "$_tmp"; then
+        mv "$_tmp" "$outfile"
+        echo "Saved → $outfile" >&2
+        MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$out_name"
+      else
+        rm -f "$_tmp"; exit 1
+      fi
     else
       # shellcheck disable=SC2086
       MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --from-image "$image" $rflags
