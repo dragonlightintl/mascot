@@ -1,0 +1,109 @@
+#!/bin/sh
+# mascot — terminal pixel art in Unicode half-blocks with 24-bit RGB
+#
+# Usage:
+#   mascot                    list available designs
+#   mascot <name>             render a design
+#   mascot render <name>      same thing
+#   mascot <name> --scale 2   render at 2× width
+#   mascot edit <name>        open pixel grid in $EDITOR
+#   mascot new <name>         scaffold a blank 24×20 design
+#   mascot chafa <image>      convert any image via chafa
+#
+# Config:
+#   MASCOT_DIR       design storage dir  (default: ~/.config/mascot)
+#   MASCOT_RENDERER  path to render.py   (default: ~/.local/share/mascot/render.py)
+#   EDITOR           editor for 'mascot edit'
+
+MASCOT_DIR="${MASCOT_DIR:-$HOME/.config/mascot}"
+RENDERER="${MASCOT_RENDERER:-$HOME/.local/share/mascot/render.py}"
+
+case "$1" in
+  ""|list)
+    echo "Available designs:"
+    for f in "$MASCOT_DIR"/*.txt; do
+      [ -f "$f" ] || continue
+      name=$(basename "$f" .txt)
+      desc=$(grep '^#' "$f" | head -1 | sed 's/^# //')
+      printf "  %-18s  %s\n" "$name" "$desc"
+    done
+    echo ""
+    echo "Commands:"
+    echo "  mascot <name>              render it"
+    echo "  mascot render <name>       same thing"
+    echo "  mascot <name> --scale 2    render at 2x width"
+    echo "  mascot edit <name>         open in \$EDITOR"
+    echo "  mascot new <name>          scaffold a new 24×20 blank"
+    echo "  mascot chafa <image>       convert image (needs: brew install chafa)"
+    ;;
+
+  render)
+    if [ -z "$2" ]; then echo "Usage: mascot render <name>" >&2; exit 1; fi
+    name="$2"; shift 2
+    MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" "$@"
+    ;;
+
+  edit)
+    if [ -z "$2" ]; then echo "Usage: mascot edit <name>" >&2; exit 1; fi
+    file="$MASCOT_DIR/$2.txt"
+    if [ ! -f "$file" ]; then echo "Design not found: $2" >&2; exit 1; fi
+    ${EDITOR:-nano} "$file"
+    ;;
+
+  new)
+    if [ -z "$2" ]; then echo "Usage: mascot new <name>" >&2; exit 1; fi
+    file="$MASCOT_DIR/$2.txt"
+    if [ -f "$file" ]; then echo "Already exists: $2" >&2; exit 1; fi
+    cat > "$file" << 'EOF'
+# NEW DESIGN — replace this comment with a description
+# 24 wide × 20 tall pixel grid  (= 10 terminal rows)
+PALETTE . 0,0,0,0
+PALETTE W 250,250,255
+PALETTE K 15,15,25
+PALETTE R 225,45,45
+PALETTE O 255,135,0
+PALETTE Y 255,215,0
+PALETTE G 70,195,70
+PALETTE B 45,135,255
+PALETTE V 155,55,235
+PALETTE P 255,180,215
+
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+........................
+EOF
+    echo "Created: $file"
+    ${EDITOR:-nano} "$file"
+    ;;
+
+  chafa)
+    if [ -z "$2" ]; then echo "Usage: mascot chafa <image>" >&2; exit 1; fi
+    if ! command -v chafa >/dev/null 2>&1; then
+      echo "chafa not installed. Install with: brew install chafa" >&2
+      exit 1
+    fi
+    chafa -f symbols -c full --symbols "block+braille+border" -s 24x "$2"
+    ;;
+
+  *)
+    name="$1"; shift
+    MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" "$@"
+    ;;
+esac
