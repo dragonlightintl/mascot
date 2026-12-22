@@ -127,17 +127,22 @@ def resize_grid(grid, target_cols, target_pixel_rows):
 
 
 def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220, dither=False):
-    """Generate a pixel-art-optimized reference image via any OpenAI-compatible Images API.
+    """Generate a pixel-art-optimized reference image, then convert to design.
 
-    Provider is selected via environment variables — no code change needed to switch:
-      MASCOT_IMAGE_API_KEY   API key  (falls back to OPENAI_API_KEY)
-      MASCOT_IMAGE_API_BASE  Base URL (default: https://api.openai.com/v1)
-      MASCOT_IMAGE_MODEL     Model    (default: dall-e-3)
+    Provider auto-detected from key prefix or set explicitly:
+      MASCOT_IMAGE_API_KEY   API key (falls back to OPENAI_API_KEY)
+      MASCOT_IMAGE_API_BASE  Override base URL
+      MASCOT_IMAGE_MODEL     Override model
+      MASCOT_IMAGE_PROVIDER  Force provider: openai | huggingface
 
-    Compatible providers:
-      OpenAI   — https://api.openai.com/v1          dall-e-3 / gpt-image-1
-      Together — https://api.together.xyz/v1         black-forest-labs/FLUX.1-schnell (free)
-      NVIDIA   — https://ai.api.nvidia.com/v1        stabilityai/stable-diffusion-xl-base-1.0
+    Auto-detection from key prefix (no config needed):
+      hf_...     → HuggingFace  FLUX.1-schnell (free tier)
+      nvapi-...  → NVIDIA NIM   (OpenAI-compatible; note: NIM has no image models currently)
+      sk-...     → OpenAI       dall-e-3
+      sk-or-...  → OpenRouter   (OpenAI-compatible images endpoint)
+
+    HuggingFace uses a different API (raw binary response, inputs field).
+    All others use the OpenAI /v1/images/generations schema.
     """
     import urllib.request
     import urllib.error
@@ -148,59 +153,91 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
 
     api_key = (_os.environ.get("MASCOT_IMAGE_API_KEY")
                or _os.environ.get("OPENAI_API_KEY", ""))
-    api_base = (_os.environ.get("MASCOT_IMAGE_API_BASE", "https://api.openai.com/v1")
-                .rstrip("/"))
-    model = _os.environ.get("MASCOT_IMAGE_MODEL", "dall-e-3")
 
     if not api_key:
         sys.exit(
             "No API key found for mascot create.\n"
-            "Set one of: MASCOT_IMAGE_API_KEY, OPENAI_API_KEY\n"
-            "Or add it to ~/.config/mascot/.env"
+            "Set MASCOT_IMAGE_API_KEY or OPENAI_API_KEY, or add to ~/.config/mascot/.env\n"
+            "HuggingFace free tier: MASCOT_IMAGE_API_KEY=hf_...\n"
+            "OpenAI:                MASCOT_IMAGE_API_KEY=sk-...\n"
         )
 
-    # Pixel-art-optimized prompt wrapper
+    # Detect provider from key prefix unless overridden
+    explicit_provider = _os.environ.get("MASCOT_IMAGE_PROVIDER", "").lower()
+    if explicit_provider:
+        provider = explicit_provider
+    elif api_key.startswith("hf_"):
+        provider = "huggingface"
+    elif api_key.startswith("nvapi-"):
+        provider = "openai"   # NVIDIA uses OpenAI-compatible schema
+    elif api_key.startswith("sk-or-"):
+        provider = "openai"   # OpenRouter uses OpenAI-compatible schema
+    else:
+        provider = "openai"
+
+    # Pixel-art-optimized prompt
     full_prompt = (
         f"{description}, flat colors, solid fills, clean white background, centered, "
         "bold outlines, simple pixel art style, no gradients, no shadows, no texture, "
         "vector icon style, 2D, vibrant"
     )
 
-    payload = json.dumps({
-        "model": model,
-        "prompt": full_prompt,
-        "n": 1,
-        "size": "1024x1024",
-        "response_format": "b64_json",
-    }).encode()
+    print(f"Generating reference: {description!r} [{provider}] …", file=sys.stderr)
 
-    endpoint = f"{api_base}/images/generations"
-    req = urllib.request.Request(
-        endpoint,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-    )
+    if provider == "huggingface":
+        try:
+            from huggingface_hub import InferenceClient
+        except ImportError:
+            sys.exit("huggingface_hub required for HuggingFace provider: pip install huggingface_hub")
+        model = _os.environ.get("MASCOT_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
+        hf_provider = _os.environ.get("MASCOT_IMAGE_HF_PROVIDER", "fal-ai")
+        try:
+            client = InferenceClient(provider=hf_provider, api_key=api_key)
+            pil_image = client.text_to_image(full_prompt, model=model)
+        except Exception as e:
+            sys.exit(f"HuggingFace inference error ({hf_provider}/{model}): {e}")
+        import io
+        buf = io.BytesIO()
+        pil_image.save(buf, format="PNG")
+        img_bytes = buf.getvalue()
 
-    print(f"Generating reference: {description!r} via {api_base} ({model}) …", file=sys.stderr)
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            result = json.load(resp)
-    except urllib.error.HTTPError as e:
-        body = e.read().decode(errors="replace")
-        sys.exit(f"Image API error {e.code} from {api_base}: {body}")
+    else:   # OpenAI-compatible: OpenAI, OpenRouter, NVIDIA, Together, etc.
+        api_base = (_os.environ.get("MASCOT_IMAGE_API_BASE", "https://api.openai.com/v1")
+                    .rstrip("/"))
+        model = _os.environ.get("MASCOT_IMAGE_MODEL", "dall-e-3")
+        endpoint = f"{api_base}/images/generations"
+        payload = json.dumps({
+            "model": model,
+            "prompt": full_prompt,
+            "n": 1,
+            "size": "1024x1024",
+            "response_format": "b64_json",
+        }).encode()
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                result = json.load(resp)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode(errors="replace")
+            sys.exit(f"Image API error {e.code} from {api_base}: {body}")
+        except urllib.error.URLError as e:
+            sys.exit(f"Connection error ({api_base}): {e.reason}")
 
-    # Support both b64_json and url response formats
-    item = result["data"][0]
-    if "b64_json" in item:
-        img_bytes = base64.b64decode(item["b64_json"])
-    elif "url" in item:
-        with urllib.request.urlopen(item["url"], timeout=30) as r:
-            img_bytes = r.read()
-    else:
-        sys.exit(f"Unrecognised image response format: {list(item.keys())}")
+        item = result["data"][0]
+        if "b64_json" in item:
+            img_bytes = base64.b64decode(item["b64_json"])
+        elif "url" in item:
+            with urllib.request.urlopen(item["url"], timeout=30) as r:
+                img_bytes = r.read()
+        else:
+            sys.exit(f"Unrecognised image response format: {list(item.keys())}")
 
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp.write(img_bytes)

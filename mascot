@@ -20,8 +20,11 @@ MASCOT_DIR="${MASCOT_DIR:-$HOME/.config/mascot}"
 RENDERER="${MASCOT_RENDERER:-$HOME/.local/share/mascot/render.py}"
 
 # Optional env file — place OPENAI_API_KEY=... here for mascot create
+# set -a auto-exports every variable assigned during the source
 # shellcheck disable=SC1091
+set -a
 [ -f "$MASCOT_DIR/.env" ] && . "$MASCOT_DIR/.env"
+set +a
 
 case "$1" in
   ""|list)
