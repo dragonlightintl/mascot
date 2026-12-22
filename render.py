@@ -126,6 +126,81 @@ def resize_grid(grid, target_cols, target_pixel_rows):
     return new_grid
 
 
+def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200):
+    """Convert any image to mascot design format via PIL color quantization.
+
+    Steps:
+      1. Resize image to target_cols × target_pixel_rows pixels (LANCZOS)
+      2. Near-white / low-alpha pixels → transparent '.'
+      3. Quantize remaining pixels into n_colors palette entries (median-cut)
+      4. Map every foreground pixel to nearest palette entry
+      5. Print design file to stdout
+    """
+    try:
+        from PIL import Image
+        import math
+    except ImportError:
+        sys.exit("Pillow required for --from-image: pip install pillow")
+
+    img = Image.open(image_path).convert("RGBA")
+    img = img.resize((target_cols, target_pixel_rows), Image.LANCZOS)
+    raw = img.tobytes()
+    rgba = [(raw[i], raw[i+1], raw[i+2], raw[i+3]) for i in range(0, len(raw), 4)]
+
+    def is_bg(r, g, b, a):
+        return a < 64 or (r > bg_threshold and g > bg_threshold and b > bg_threshold)
+
+    bg_mask = [is_bg(*p) for p in rgba]
+    fg_pixels = [(r, g, b) for (r, g, b, a), bg in zip(rgba, bg_mask) if not bg]
+
+    if not fg_pixels:
+        sys.exit("No foreground pixels found — try lowering --bg-threshold (default 200)")
+
+    # Build a compact image of fg pixels for PIL quantization
+    side = max(1, math.ceil(math.sqrt(len(fg_pixels))))
+    padded = fg_pixels + [fg_pixels[-1]] * (side * side - len(fg_pixels))
+    fg_img = Image.new("RGB", (side, side))
+    fg_img.putdata(padded)
+    q = fg_img.quantize(colors=n_colors)
+    pal_flat = q.getpalette()
+    palette_colors = [(pal_flat[i * 3], pal_flat[i * 3 + 1], pal_flat[i * 3 + 2])
+                      for i in range(n_colors)]
+
+    # Assign letters (skip I and O — too similar to 1 and 0)
+    letters = [c for c in "ABCDEFGHJKLMNPQRSTUVWXYZ"][:n_colors]
+    palette_map = dict(zip(letters, palette_colors))
+
+    def nearest(r, g, b):
+        return min(palette_map, key=lambda l: (
+            (r - palette_map[l][0]) ** 2 +
+            (g - palette_map[l][1]) ** 2 +
+            (b - palette_map[l][2]) ** 2
+        ))
+
+    # Build grid
+    grid_rows = []
+    for y in range(target_pixel_rows):
+        row = []
+        for x in range(target_cols):
+            idx = y * target_cols + x
+            if bg_mask[idx]:
+                row.append(".")
+            else:
+                r, g, b, _ = rgba[idx]
+                row.append(nearest(r, g, b))
+        grid_rows.append("".join(row))
+
+    stem = Path(image_path).stem
+    print(f"# {stem} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
+    print(f"# Source: {image_path}")
+    print("PALETTE . 0,0,0,0")
+    for letter, (r, g, b) in palette_map.items():
+        print(f"PALETTE {letter} {r},{g},{b}")
+    print()
+    for row in grid_rows:
+        print(row)
+
+
 def get_designs_dir():
     env = os.environ.get("MASCOT_DESIGNS_DIR", "")
     if env:
@@ -155,7 +230,7 @@ def main():
         list_designs()
         return
 
-    # Named quality presets  (terminal cols × terminal rows)
+    # Named quality presets (terminal cols × terminal rows)
     QUALITY_PRESETS = {
         "8bit":  (32, 16),
         "16bit": (64, 32),
@@ -163,29 +238,40 @@ def main():
         "64bit": (128, 64),
     }
 
-    scale = 1
-    target_size = None  # (cols, pixel_rows)
+    def pop_flag(flag):
+        if flag in args:
+            i = args.index(flag)
+            val = args[i + 1]
+            args[:] = [a for j, a in enumerate(args) if j != i and j != i + 1]
+            return val
+        return None
 
-    if "--scale" in args:
-        idx = args.index("--scale")
-        scale = int(args[idx + 1])
-        args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
+    scale = int(pop_flag("--scale") or 1)
+    n_colors = int(pop_flag("--colors") or 8)
+    bg_threshold = int(pop_flag("--bg-threshold") or 200)
+    target_size = None
 
-    if "--quality" in args:
-        idx = args.index("--quality")
-        preset = args[idx + 1].lower()
-        if preset not in QUALITY_PRESETS:
-            sys.exit(f"Unknown quality: {preset!r}. Options: {', '.join(QUALITY_PRESETS)}")
-        w, h = QUALITY_PRESETS[preset]
+    quality = pop_flag("--quality")
+    if quality:
+        if quality.lower() not in QUALITY_PRESETS:
+            sys.exit(f"Unknown quality: {quality!r}. Options: {', '.join(QUALITY_PRESETS)}")
+        w, h = QUALITY_PRESETS[quality.lower()]
         target_size = (w, h * 2)
-        args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
 
-    if "--size" in args:
-        idx = args.index("--size")
-        w, h = args[idx + 1].lower().split("x")
-        target_size = (int(w), int(h) * 2)   # terminal rows → pixel rows
-        args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
+    size = pop_flag("--size")
+    if size:
+        w, h = size.lower().split("x")
+        target_size = (int(w), int(h) * 2)
 
+    # Mode: image → design
+    image_path = pop_flag("--from-image")
+    if image_path:
+        if not target_size:
+            target_size = (48, 40)   # default: 48 cols × 20 terminal rows
+        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold)
+        return
+
+    # Mode: render design
     design_arg = args[0]
     path = Path(design_arg)
     if not path.exists():

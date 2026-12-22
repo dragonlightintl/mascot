@@ -37,6 +37,8 @@ case "$1" in
     echo "  mascot <name> --quality 16bit   render at named quality (8bit/16bit/32bit/64bit)"
     echo "  mascot edit <name>              open in \$EDITOR"
     echo "  mascot new <name>              scaffold a new 24×20 blank"
+    echo "  mascot from-image <img> --quality 16bit          convert photo → design"
+    echo "  mascot from-image <img> --quality 16bit --out name  convert + save + render"
     echo "  mascot chafa <image>            convert image (needs: brew install chafa)"
     ;;
 
@@ -94,6 +96,33 @@ PALETTE P 255,180,215
 EOF
     echo "Created: $file"
     ${EDITOR:-nano} "$file"
+    ;;
+
+  from-image)
+    if [ -z "$2" ]; then
+      echo "Usage: mascot from-image <image> [--quality 16bit] [--colors N] [--out <name>]" >&2
+      exit 1
+    fi
+    image="$2"; shift 2
+    out_name=""
+    rflags=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--out" ]; then
+        out_name="$2"; shift 2
+      else
+        rflags="$rflags $1"; shift
+      fi
+    done
+    if [ -n "$out_name" ]; then
+      outfile="$MASCOT_DIR/$out_name.txt"
+      # shellcheck disable=SC2086
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --from-image "$image" $rflags > "$outfile"
+      echo "Saved → $outfile" >&2
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$out_name"
+    else
+      # shellcheck disable=SC2086
+      MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --from-image "$image" $rflags
+    fi
     ;;
 
   chafa)
