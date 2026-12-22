@@ -5,7 +5,8 @@
 #   mascot                    list available designs
 #   mascot <name>             render a design
 #   mascot render <name>      same thing
-#   mascot <name> --scale 2   render at 2× width
+#   mascot <name> --scale 2   render at 2× size (both axes)
+#   mascot <name> --size 48x20  render at 48 cols × 20 terminal rows
 #   mascot edit <name>        open pixel grid in $EDITOR
 #   mascot new <name>         scaffold a blank 24×20 design
 #   mascot chafa <image>      convert any image via chafa
@@ -29,12 +30,13 @@ case "$1" in
     done
     echo ""
     echo "Commands:"
-    echo "  mascot <name>              render it"
-    echo "  mascot render <name>       same thing"
-    echo "  mascot <name> --scale 2    render at 2x width"
-    echo "  mascot edit <name>         open in \$EDITOR"
-    echo "  mascot new <name>          scaffold a new 24×20 blank"
-    echo "  mascot chafa <image>       convert image (needs: brew install chafa)"
+    echo "  mascot <name>                render it"
+    echo "  mascot render <name>         same thing"
+    echo "  mascot <name> --scale 2      render at 2× size (both axes)"
+    echo "  mascot <name> --size 48x20   render at 48 cols × 20 terminal rows"
+    echo "  mascot edit <name>           open in \$EDITOR"
+    echo "  mascot new <name>            scaffold a new 24×20 blank"
+    echo "  mascot chafa <image>         convert image (needs: brew install chafa)"
     ;;
 
   render)

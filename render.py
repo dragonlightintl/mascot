@@ -4,9 +4,17 @@ Half-block pixel art renderer.
 Each terminal cell shows TWO pixel rows via ▀ (upper) and ▄ (lower) with 24-bit RGB.
 
 Usage:
-    python3 render.py <name>               render a design by name
-    python3 render.py <name> --scale 2     render at double width
-    python3 render.py --list               list available designs
+    python3 render.py <name>                render a design by name
+    python3 render.py <name> --scale 2      render at 2× size (both axes)
+    python3 render.py <name> --size 48x20   render at exactly 48 cols × 20 terminal rows
+    python3 render.py --list                list available designs
+
+Resolution:
+    Designs are stored at their native pixel resolution (cols × rows in the .txt grid).
+    --scale N  : integer upscale, both axes (2 = double, 3 = triple, …)
+    --size WxH : resample to W terminal columns × H terminal rows (nearest-neighbor)
+                 W and H are terminal dimensions; pixel rows = H × 2.
+    Any source resolution works. A 96×80 native grid is ~8 KB of text.
 
 Design file format:
     # Lines starting with # are comments (first comment = description shown in list)
@@ -91,7 +99,31 @@ def load_design(path):
 
 
 def scale_grid(grid, factor):
-    return ["".join(c * factor for c in row) for row in grid]
+    """Integer upscale in both dimensions."""
+    scaled = []
+    for row in grid:
+        scaled_row = "".join(c * factor for c in row)
+        for _ in range(factor):
+            scaled.append(scaled_row)
+    return scaled
+
+
+def resize_grid(grid, target_cols, target_pixel_rows):
+    """Nearest-neighbor resample to target_cols × target_pixel_rows pixels."""
+    src_rows = len(grid)
+    src_cols = max(len(r) for r in grid) if grid else 0
+    if src_rows == 0 or src_cols == 0:
+        return grid
+    new_grid = []
+    for y in range(target_pixel_rows):
+        src_y = int(y * src_rows / target_pixel_rows)
+        src_row = grid[src_y]
+        new_row = []
+        for x in range(target_cols):
+            src_x = int(x * src_cols / target_cols)
+            new_row.append(src_row[src_x] if src_x < len(src_row) else ".")
+        new_grid.append("".join(new_row))
+    return new_grid
 
 
 def get_designs_dir():
@@ -124,9 +156,17 @@ def main():
         return
 
     scale = 1
+    target_size = None  # (cols, pixel_rows)
+
     if "--scale" in args:
         idx = args.index("--scale")
         scale = int(args[idx + 1])
+        args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
+
+    if "--size" in args:
+        idx = args.index("--size")
+        w, h = args[idx + 1].lower().split("x")
+        target_size = (int(w), int(h) * 2)   # terminal rows → pixel rows
         args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
 
     design_arg = args[0]
@@ -139,6 +179,8 @@ def main():
     palette, grid = load_design(path)
     if scale > 1:
         grid = scale_grid(grid, scale)
+    if target_size:
+        grid = resize_grid(grid, target_size[0], target_size[1])
     print(render_half_block(grid, palette))
 
 
