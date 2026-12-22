@@ -172,6 +172,8 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         provider = "openai"   # NVIDIA uses OpenAI-compatible schema
     elif api_key.startswith("sk-or-"):
         provider = "openai"   # OpenRouter uses OpenAI-compatible schema
+    elif ":" in api_key:
+        provider = "fal-ai"   # fal.ai key format: uuid:hex (contains colon)
     else:
         provider = "openai"
 
@@ -298,6 +300,71 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
                 sys.exit(f"HuggingFace API error ({hf_provider}): {resp_json['error']}")
             else:
                 sys.exit(f"HuggingFace: unrecognised response keys: {list(resp_json.keys())}")
+
+    elif provider == "fal-ai":   # Direct fal.ai API (not via HF router)
+        import subprocess as _sp
+        import base64 as _b64
+
+        model = _os.environ.get("MASCOT_IMAGE_MODEL", "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art")
+
+        _FAL_ENDPOINTS = {
+            "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art": {
+                "endpoint": "fal-ai/flux-lora",
+                "trigger":   "umempart",
+                "lora_path": "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art",
+            },
+            "black-forest-labs/FLUX.1-dev": {
+                "endpoint": "fal-ai/flux/dev",
+                "trigger":   "",
+            },
+            "black-forest-labs/FLUX.1-schnell": {
+                "endpoint": "fal-ai/flux/schnell",
+                "trigger":   "",
+            },
+        }
+        ep           = _FAL_ENDPOINTS.get(model, {"endpoint": "fal-ai/flux/schnell", "trigger": ""})
+        trigger      = ep.get("trigger", "")
+        prompt_sent  = f"{trigger}, {full_prompt}" if trigger else full_prompt
+        req_url      = f"https://fal.run/{ep['endpoint']}"
+        body_dict    = {"prompt": prompt_sent}
+        if "lora_path" in ep:
+            body_dict["loras"] = [{"path": ep["lora_path"], "scale": 1.0}]
+        req_body = json.dumps(body_dict)
+
+        def _fal_post(url, body_json):
+            result = _sp.run(
+                ["curl", "-s", "-X", "POST", url,
+                 "-H", f"Authorization: Key {api_key}",
+                 "-H", "Content-Type: application/json",
+                 "-d", body_json,
+                 "--max-time", "120"],
+                capture_output=True,
+            )
+            if result.returncode != 0:
+                sys.exit(f"curl error (exit {result.returncode}): {result.stderr.decode()}")
+            return result.stdout
+
+        print(f"  → {req_url}", file=sys.stderr)
+        raw = _fal_post(req_url, req_body)
+
+        if raw[:4] in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+            img_bytes = raw
+        else:
+            try:
+                resp_json = json.loads(raw)
+            except Exception:
+                sys.exit(f"fal-ai: unexpected response: {raw[:200]!r}")
+            if "images" in resp_json and resp_json["images"]:
+                img_url = resp_json["images"][0].get("url", "")
+                if img_url.startswith("http"):
+                    dl = _sp.run(["curl", "-sL", img_url, "--max-time", "60"], capture_output=True)
+                    img_bytes = dl.stdout
+                else:
+                    sys.exit(f"fal-ai: no image URL in response: {resp_json['images'][0]}")
+            elif "error" in resp_json:
+                sys.exit(f"fal-ai error: {resp_json['error']}")
+            else:
+                sys.exit(f"fal-ai: unrecognised response keys: {list(resp_json.keys())}")
 
     else:   # OpenAI-compatible: OpenAI, OpenRouter, NVIDIA, Together, etc.
         api_base = (_os.environ.get("MASCOT_IMAGE_API_BASE", "https://api.openai.com/v1")
@@ -548,6 +615,17 @@ def design_to_png(design_path, scale=10, transparent=False):
     return img
 
 
+def clear_kitty_images():
+    """Send Kitty protocol 'delete all images' (a=d) to clear any stuck preview.
+    Wraps in Tmux DCS passthrough when $TMUX is set.
+    """
+    if os.environ.get("TMUX"):
+        sys.stdout.buffer.write(b'\x1bPtmux;\x1b\x1b_Ga=d\x1b\\\x1b\\')
+    else:
+        sys.stdout.buffer.write(b'\x1b_Ga=d\x1b\\')
+    sys.stdout.buffer.flush()
+
+
 def display_kitty(img_or_path):
     """Display an image inline using the Kitty graphics protocol.
 
@@ -560,6 +638,7 @@ def display_kitty(img_or_path):
     import base64 as _b64
     import io as _io
 
+    clear_kitty_images()   # clear any previously-stuck image before rendering
     if hasattr(img_or_path, 'save'):
         buf = _io.BytesIO()
         img_or_path.save(buf, format='PNG')
@@ -654,6 +733,10 @@ def main():
     if size:
         w, h = size.lower().split("x")
         target_size = (int(w), int(h) * 2)
+
+    if args and args[0] == "--clear-kitty":
+        clear_kitty_images()
+        return
 
     # Mode: text prompt → AI reference image → design
     description = pop_flag("--create")

@@ -46,7 +46,8 @@ case "$1" in
     echo "  mascot new <name>              scaffold a new 24×20 blank"
     echo "  mascot create \"dragon\" --quality 16bit --out dragon  text → AI image → pixel art"
     echo "  mascot from-image <img> --quality 16bit --out name   photo → pixel art"
-    echo "  mascot preview <name>           Kitty inline image (Ghostty/kitty/WezTerm + tmux allow-passthrough)"
+    echo "  mascot preview <name>           Kitty inline image (auto-clears previous image)"
+    echo "  mascot clear                    clear any stuck Kitty inline image from the terminal"
     echo "  mascot chafa <image>            convert image (needs: brew install chafa)"
     ;;
 
@@ -70,6 +71,12 @@ case "$1" in
     else
       MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --preview "$@"
     fi
+    ;;
+
+  clear)
+    # Clear all Kitty protocol inline images. Also fires automatically
+    # before every 'mascot preview' call.
+    MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" --clear-kitty
     ;;
 
   edit)
