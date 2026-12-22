@@ -363,6 +363,8 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
                     sys.exit(f"fal-ai: no image URL in response: {resp_json['images'][0]}")
             elif "error" in resp_json:
                 sys.exit(f"fal-ai error: {resp_json['error']}")
+            elif "detail" in resp_json:
+                sys.exit(f"fal-ai: {resp_json['detail']}")
             else:
                 sys.exit(f"fal-ai: unrecognised response keys: {list(resp_json.keys())}")
 
