@@ -653,13 +653,15 @@ def clear_kitty_images():
     Wraps in Tmux DCS passthrough when $TMUX is set.
     """
     if os.environ.get("TMUX"):
-        sys.stdout.buffer.write(b'\x1bPtmux;\x1b\x1b_Ga=d\x1b\\\x1b\\')
+        # DCS passthrough: every ESC in the inner payload must be doubled.
+        # Inner: \x1b_Ga=d\x1b\  → doubled ESCs → \x1b\x1b_Ga=d\x1b\x1b\
+        sys.stdout.buffer.write(b'\x1bPtmux;\x1b\x1b_Ga=d\x1b\x1b\\\x1b\\')
     else:
         sys.stdout.buffer.write(b'\x1b_Ga=d\x1b\\')
     sys.stdout.buffer.flush()
 
 
-def display_kitty(img_or_path):
+def display_kitty(img_or_path, position=None):
     """Display an image inline using the Kitty graphics protocol.
 
     Handles tmux DCS passthrough automatically ($TMUX detection).
@@ -667,11 +669,30 @@ def display_kitty(img_or_path):
     Does NOT work from AFK's bash tool (subprocess has no controlling TTY).
 
     img_or_path: PIL Image, or path string/Path to a PNG file.
+    position:    None / 'left'      render at current cursor (default)
+                 'right'/'top-right' float in top-right quadrant (row 1, right half)
+                 'center'           float at top-center
     """
     import base64 as _b64
     import io as _io
 
+    import shutil as _sh
     clear_kitty_images()   # clear any previously-stuck image before rendering
+
+    # Cursor positioning: save cursor, jump to target, restore after render.
+    _restore_cursor = False
+    if position and position not in ('left', 'cursor'):
+        cols, _ = _sh.get_terminal_size((80, 24))
+        if position in ('right', 'top-right'):
+            col = max(1, cols // 2 + 1)
+        elif position == 'center':
+            col = max(1, cols // 4)
+        else:
+            col = 1
+        sys.stdout.write(f'\x1b7\x1b[1;{col}H')   # DEC save + move to row 1
+        sys.stdout.flush()
+        _restore_cursor = True
+
     if hasattr(img_or_path, 'save'):
         buf = _io.BytesIO()
         img_or_path.save(buf, format='PNG')
@@ -695,8 +716,12 @@ def display_kitty(img_or_path):
         params = ('a=T,f=100,q=2,m=' + str(more)) if i == 0 else ('q=2,m=' + str(more))
         sys.stdout.buffer.write(make_seq(params, chunk))
         sys.stdout.buffer.flush()
-    sys.stdout.buffer.write(b'\n')
-    sys.stdout.buffer.flush()
+    if _restore_cursor:
+        sys.stdout.write('\x1b8')   # DEC restore cursor
+        sys.stdout.flush()
+    else:
+        sys.stdout.buffer.write(b'\n')
+        sys.stdout.buffer.flush()
 
 
 def get_designs_dir():
@@ -802,6 +827,7 @@ def main():
         img.save(export_png_path, format="PNG")
         return
 
+    position = pop_flag("--position")
     preview = "--preview" in args
     if preview:
         args.remove("--preview")
@@ -818,7 +844,7 @@ def main():
         img = design_to_png(path, scale=10, transparent=True)
         if img is None:
             sys.exit("No pixel grid found in design file")
-        display_kitty(img)
+        display_kitty(img, position=position)
         return
 
     palette, grid = load_design(path)
