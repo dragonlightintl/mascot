@@ -173,6 +173,10 @@ mascot edit mything       # edit it again
 
 The grid is 24 columns × 20 rows. Each pair of rows renders as one terminal row, so you get a 24×10 visible canvas. Add `PALETTE` entries for any single-character key, then fill the grid.
 
+## Acknowledgements
+
+This project was designed and built entirely inside [Agent AFK](https://github.com/griffinwork40/agent-afk) — an agentic coding assistant that runs in your terminal. Every design, pipeline tweak, and test was authored in a live AFK session. Thanks to Griffin for building it. 🐉
+
 ## License
 
 [MIT](LICENSE) — Dragonlight International
