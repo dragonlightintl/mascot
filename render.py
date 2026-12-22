@@ -244,11 +244,11 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         tmp_path = tmp.name
 
     print(f"Converting to {target_cols}×{target_pixel_rows} pixel grid …", file=sys.stderr)
-    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold, dither)
+    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold, dither, name=description)
     _os.unlink(tmp_path)
 
 
-def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200, dither=False):
+def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200, dither=False, name=None):
     """Convert any image to mascot design format via PIL color quantization.
 
     Steps:
@@ -303,7 +303,7 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
         # simulating gradients even with a small palette.
         full_rgb = img.convert("RGB")
         q_full = full_rgb.quantize(palette=q_palette, dither=Image.Dither.FLOYDSTEINBERG)
-        q_data = list(q_full.getdata())  # palette indices into our n_colors palette
+        q_data = list(q_full.tobytes())   # palette indices, one byte per pixel (P mode)
         for y in range(target_pixel_rows):
             row = []
             for x in range(target_cols):
@@ -333,9 +333,10 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
                     row.append(nearest(r, g, b))
             grid_rows.append("".join(row))
 
-    stem = Path(image_path).stem
-    print(f"# {stem} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
-    print(f"# Source: {image_path}")
+    label = name if name else Path(image_path).stem
+    print(f"# {label} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
+    if not name:
+        print(f"# Source: {image_path}")
     print("PALETTE . 0,0,0,0")
     for letter, (r, g, b) in palette_map.items():
         print(f"PALETTE {letter} {r},{g},{b}")
