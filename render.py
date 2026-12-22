@@ -345,7 +345,7 @@ def add_outline_to_grid(grid_rows, palette_map, bg_char='.'):
     def luminance(r, g, b):
         return 0.299 * r + 0.587 * g + 0.114 * b
 
-    outline_letter = min(palette_map, key=lambda l: luminance(*palette_map[l]))
+    outline_letter = min(palette_map, key=lambda l: luminance(*palette_map[l][:3]))
     rows = len(grid_rows)
     cols = max(len(r) for r in grid_rows) if grid_rows else 0
     grid = [[c for c in row] + [bg_char] * (cols - len(row)) for row in grid_rows]
@@ -416,7 +416,10 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
     fg_img = Image.new("RGB", (side, side))
     fg_img.putdata(padded)
     q_palette = fg_img.quantize(colors=n_colors, dither=Image.Dither.NONE)
-    pal_flat = q_palette.getpalette()
+    pal_flat = q_palette.getpalette() or []
+    # Clamp to actual palette size — Pillow may return fewer entries than
+    # n_colors when the image has fewer distinct colours (e.g. solid fill).
+    n_colors = max(1, min(n_colors, len(pal_flat) // 3))
     palette_colors = [(pal_flat[i * 3], pal_flat[i * 3 + 1], pal_flat[i * 3 + 2])
                       for i in range(n_colors)]
 
