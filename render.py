@@ -200,11 +200,18 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         # get_provider_helper.prepare_request() calls HfApi().model_info() which
         # hits the Python 3.14 TLS EOF bug — bypass it entirely for known models.
         # URL structure: https://router.huggingface.co/{provider}/models/{model_id}
-        # The router uses inferenceProviderMapping to inject LoRA weights server-side.
+        # Base models: route via /models/{hf_model_id} — HF inference format {"inputs": "..."}
+        # LoRA adapters: route via /{provider_id} directly — provider-native format
+        #   {"prompt": "...", "loras": [{"path": "...", "scale": 1.0}]}
+        #   The /models/ path returns "Model not supported by provider" for adapters.
         _KNOWN = {
             "black-forest-labs/FLUX.1-schnell": {"trigger": ""},
             "black-forest-labs/FLUX.1-dev":     {"trigger": ""},
-            "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art": {"trigger": "umempart"},
+            "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art": {
+                "trigger":     "umempart",
+                "provider_id": "fal-ai/flux-lora",   # inferenceProviderMapping.providerId
+                "lora_path":   "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art",
+            },
             "CheezOne/pixel-art-sprite-generator-16x16": {
                 "trigger": "",
                 "provider_override": "hf-inference",
@@ -214,10 +221,19 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         known = _KNOWN.get(model)
         if known:
             p = known.get("provider_override", hf_provider)
-            req_url = f"https://router.huggingface.co/{p}/models/{model}"
             trigger = known["trigger"]
             prompt_sent = f"{trigger}, {full_prompt}" if trigger else full_prompt
-            req_body = json.dumps({"inputs": prompt_sent})
+            if "provider_id" in known:
+                # LoRA adapter: use provider endpoint + native body format
+                req_url = f"https://router.huggingface.co/{p}/{known['provider_id']}"
+                body: dict = {"prompt": prompt_sent}
+                if "lora_path" in known:
+                    body["loras"] = [{"path": known["lora_path"], "scale": 1.0}]
+                req_body = json.dumps(body)
+            else:
+                # Base model: standard HF inference API format
+                req_url = f"https://router.huggingface.co/{p}/models/{model}"
+                req_body = json.dumps({"inputs": prompt_sent})
         else:
             # Unknown model: fall back to get_provider_helper (may hit TLS bug)
             try:

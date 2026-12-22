@@ -145,7 +145,9 @@ class TestCreateFromPromptSeam:
         cmd = mock_run.call_args[0][0]
         body_idx = cmd.index("-d") + 1
         body = json.loads(cmd[body_idx])
-        assert "umempart" in body.get("inputs", "").lower()
+        # LoRA models use "prompt" key (provider-native); base models use "inputs"
+        prompt_text = body.get("prompt", body.get("inputs", ""))
+        assert "umempart" in prompt_text.lower()
 
     def test_output_is_valid_design_on_png_response(self, capsys, monkeypatch, tmp_path):  # AC-49
         """When curl returns raw PNG bytes, output must be a parseable design file."""
