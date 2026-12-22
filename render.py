@@ -155,12 +155,29 @@ def main():
         list_designs()
         return
 
+    # Named quality presets  (terminal cols × terminal rows)
+    QUALITY_PRESETS = {
+        "8bit":  (32, 16),
+        "16bit": (64, 32),
+        "32bit": (96, 48),
+        "64bit": (128, 64),
+    }
+
     scale = 1
     target_size = None  # (cols, pixel_rows)
 
     if "--scale" in args:
         idx = args.index("--scale")
         scale = int(args[idx + 1])
+        args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
+
+    if "--quality" in args:
+        idx = args.index("--quality")
+        preset = args[idx + 1].lower()
+        if preset not in QUALITY_PRESETS:
+            sys.exit(f"Unknown quality: {preset!r}. Options: {', '.join(QUALITY_PRESETS)}")
+        w, h = QUALITY_PRESETS[preset]
+        target_size = (w, h * 2)
         args = [a for i, a in enumerate(args) if i != idx and i != idx + 1]
 
     if "--size" in args:
