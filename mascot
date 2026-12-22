@@ -46,6 +46,7 @@ case "$1" in
     echo "  mascot new <name>              scaffold a new 24×20 blank"
     echo "  mascot create \"dragon\" --quality 16bit --out dragon  text → AI image → pixel art"
     echo "  mascot from-image <img> --quality 16bit --out name   photo → pixel art"
+    echo "  mascot preview <name>           Kitty inline image (Ghostty/kitty/WezTerm + tmux allow-passthrough)"
     echo "  mascot chafa <image>            convert image (needs: brew install chafa)"
     ;;
 
@@ -53,6 +54,14 @@ case "$1" in
     if [ -z "$2" ]; then echo "Usage: mascot render <name>" >&2; exit 1; fi
     name="$2"; shift 2
     MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" "$@"
+    ;;
+
+  preview)
+    # Kitty graphics protocol inline display.
+    # Requires allow-passthrough in tmux: set -g allow-passthrough on
+    if [ -z "$2" ]; then echo "Usage: mascot preview <name>" >&2; exit 1; fi
+    name="$2"; shift 2
+    MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --preview "$@"
     ;;
 
   edit)

@@ -407,6 +407,91 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
         print(row)
 
 
+def design_to_png(design_path, scale=10, transparent=False):
+    """Convert a .txt design file to a PIL RGBA Image.
+
+    transparent=False  checkerboard bg (good for file export / preview PNGs)
+    transparent=True   fully transparent bg (good for Kitty inline display;
+                       the terminal background shows through naturally)
+    """
+    palette = {}
+    rows = []
+    with open(design_path) as f:
+        for line in f:
+            line = line.rstrip('\n')
+            if line.startswith('PALETTE'):
+                parts = line.split(None, 2)
+                if len(parts) < 3:
+                    continue
+                letter = parts[1]
+                nums = [int(x) for x in parts[2].split(',')]
+                palette[letter] = tuple(nums) if len(nums) == 4 else tuple(nums) + (255,)
+            elif line and not line.startswith('#'):
+                rows.append(line)
+    if not rows:
+        return None
+    width = max(len(r) for r in rows)
+    height = len(rows)
+    img = Image.new('RGBA', (width * scale, height * scale), (0, 0, 0, 0))
+    if not transparent:
+        # Checkerboard background to show transparency
+        for py in range(height * scale):
+            for px in range(width * scale):
+                light = ((px // scale + py // scale) % 2 == 0)
+                img.putpixel((px, py), (220, 220, 220, 255) if light else (180, 180, 180, 255))
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            color = palette.get(ch)
+            if color is None:
+                continue
+            r, g, b, a = color
+            if a == 0:
+                continue
+            for dy in range(scale):
+                for dx in range(scale):
+                    img.putpixel((x * scale + dx, y * scale + dy), (r, g, b, 255))
+    return img
+
+
+def display_kitty(img_or_path):
+    """Display an image inline using the Kitty graphics protocol.
+
+    Handles tmux DCS passthrough automatically ($TMUX detection).
+    Writes to stdout — works when mascot is run directly in a real terminal.
+    Does NOT work from AFK's bash tool (subprocess has no controlling TTY).
+
+    img_or_path: PIL Image, or path string/Path to a PNG file.
+    """
+    import base64 as _b64
+    import io as _io
+
+    if hasattr(img_or_path, 'save'):
+        buf = _io.BytesIO()
+        img_or_path.save(buf, format='PNG')
+        raw = buf.getvalue()
+    else:
+        raw = open(img_or_path, 'rb').read()
+
+    b64 = _b64.b64encode(raw).decode()
+    in_tmux = bool(os.environ.get('TMUX'))
+
+    def make_seq(params, data=''):
+        seq = '\x1b_G' + params + (';' + data if data else '') + '\x1b\\'
+        if in_tmux:
+            inner = seq.replace('\x1b', '\x1b\x1b')
+            seq = '\x1bPtmux;' + inner + '\x1b\\'
+        return seq.encode()
+
+    chunks = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
+    for i, chunk in enumerate(chunks):
+        more = 1 if i < len(chunks) - 1 else 0
+        params = ('a=T,f=100,q=2,m=' + str(more)) if i == 0 else ('q=2,m=' + str(more))
+        sys.stdout.buffer.write(make_seq(params, chunk))
+        sys.stdout.buffer.flush()
+    sys.stdout.buffer.write(b'\n')
+    sys.stdout.buffer.flush()
+
+
 def get_designs_dir():
     env = os.environ.get("MASCOT_DESIGNS_DIR", "")
     if env:
@@ -488,13 +573,24 @@ def main():
         image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither)
         return
 
-    # Mode: render design
+    preview = "--preview" in args
+    if preview:
+        args.remove("--preview")
+
+    # Mode: render design (or preview it as a Kitty inline image)
     design_arg = args[0]
     path = Path(design_arg)
     if not path.exists():
         path = get_designs_dir() / f"{design_arg}.txt"
     if not path.exists():
         sys.exit(f"Design not found: {design_arg}")
+
+    if preview:
+        img = design_to_png(path, scale=10, transparent=True)
+        if img is None:
+            sys.exit("No pixel grid found in design file")
+        display_kitty(img)
+        return
 
     palette, grid = load_design(path)
     if scale > 1:
