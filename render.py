@@ -190,26 +190,49 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
     print(f"Generating reference: {description!r} [{provider}] …", file=sys.stderr)
 
     if provider == "huggingface":
-        # Use get_provider_helper to build URL + payload (no network), then
-        # call via curl subprocess — Python 3.14 urllib/ssl has an EOF bug with
-        # router.huggingface.co that curl handles fine.
-        try:
-            from huggingface_hub.inference._providers import get_provider_helper
-        except ImportError:
-            sys.exit("huggingface_hub required for HuggingFace provider: pip install huggingface_hub")
         import subprocess as _sp
         import base64 as _b64
 
         model = _os.environ.get("MASCOT_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
         hf_provider = _os.environ.get("MASCOT_IMAGE_HF_PROVIDER", "fal-ai")
-        helper = get_provider_helper(hf_provider, task="text-to-image", model=model)
-        req_params = helper.prepare_request(
-            inputs=full_prompt,
-            parameters={},
-            headers={"Authorization": f"Bearer {api_key}"},
-            model=model,
-            api_key=api_key,
-        )
+
+        # Hardcoded URL table for known models.
+        # get_provider_helper.prepare_request() calls HfApi().model_info() which
+        # hits the Python 3.14 TLS EOF bug — bypass it entirely for known models.
+        # URL structure: https://router.huggingface.co/{provider}/models/{model_id}
+        # The router uses inferenceProviderMapping to inject LoRA weights server-side.
+        _KNOWN = {
+            "black-forest-labs/FLUX.1-schnell": {"trigger": ""},
+            "black-forest-labs/FLUX.1-dev":     {"trigger": ""},
+            "UmeAiRT/FLUX.1-dev-LoRA-Modern_Pixel_art": {"trigger": "umempart"},
+            "CheezOne/pixel-art-sprite-generator-16x16": {
+                "trigger": "",
+                "provider_override": "hf-inference",
+            },
+        }
+
+        known = _KNOWN.get(model)
+        if known:
+            p = known.get("provider_override", hf_provider)
+            req_url = f"https://router.huggingface.co/{p}/models/{model}"
+            trigger = known["trigger"]
+            prompt_sent = f"{trigger}, {full_prompt}" if trigger else full_prompt
+            req_body = json.dumps({"inputs": prompt_sent})
+        else:
+            # Unknown model: fall back to get_provider_helper (may hit TLS bug)
+            try:
+                from huggingface_hub.inference._providers import get_provider_helper
+            except ImportError:
+                sys.exit("huggingface_hub required: pip install huggingface_hub")
+            helper = get_provider_helper(hf_provider, task="text-to-image", model=model)
+            req_params = helper.prepare_request(
+                inputs=full_prompt, parameters={},
+                headers={"Authorization": f"Bearer {api_key}"},
+                model=model, api_key=api_key,
+            )
+            req_url = req_params.url
+            req_body = json.dumps(req_params.json)
+            prompt_sent = full_prompt
 
         def _curl_post(url, auth_header, body_json):
             result = _sp.run(
@@ -217,18 +240,15 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
                  "-H", f"Authorization: {auth_header}",
                  "-H", "Content-Type: application/json",
                  "-d", body_json,
-                 "--max-time", "90"],
+                 "--max-time", "120"],
                 capture_output=True,
             )
             if result.returncode != 0:
                 sys.exit(f"curl error (exit {result.returncode}): {result.stderr.decode()}")
             return result.stdout
 
-        raw = _curl_post(
-            req_params.url,
-            f"Bearer {api_key}",
-            json.dumps(req_params.json),
-        )
+        print(f"  → {req_url}", file=sys.stderr)
+        raw = _curl_post(req_url, f"Bearer {api_key}", req_body)
 
         # Response is either raw binary or JSON with a URL/b64 field
         if raw[:4] in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
