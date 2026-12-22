@@ -185,21 +185,78 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
     print(f"Generating reference: {description!r} [{provider}] …", file=sys.stderr)
 
     if provider == "huggingface":
+        # Use get_provider_helper to build URL + payload (no network), then
+        # call via curl subprocess — Python 3.14 urllib/ssl has an EOF bug with
+        # router.huggingface.co that curl handles fine.
         try:
-            from huggingface_hub import InferenceClient
+            from huggingface_hub.inference._providers import get_provider_helper
         except ImportError:
             sys.exit("huggingface_hub required for HuggingFace provider: pip install huggingface_hub")
+        import subprocess as _sp
+        import base64 as _b64
+
         model = _os.environ.get("MASCOT_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
         hf_provider = _os.environ.get("MASCOT_IMAGE_HF_PROVIDER", "fal-ai")
-        try:
-            client = InferenceClient(provider=hf_provider, api_key=api_key)
-            pil_image = client.text_to_image(full_prompt, model=model)
-        except Exception as e:
-            sys.exit(f"HuggingFace inference error ({hf_provider}/{model}): {e}")
-        import io
-        buf = io.BytesIO()
-        pil_image.save(buf, format="PNG")
-        img_bytes = buf.getvalue()
+        helper = get_provider_helper(hf_provider, task="text-to-image", model=model)
+        req_params = helper.prepare_request(
+            inputs=full_prompt,
+            parameters={},
+            headers={"Authorization": f"Bearer {api_key}"},
+            model=model,
+            api_key=api_key,
+        )
+
+        def _curl_post(url, auth_header, body_json):
+            result = _sp.run(
+                ["curl", "-s", "-X", "POST", url,
+                 "-H", f"Authorization: {auth_header}",
+                 "-H", "Content-Type: application/json",
+                 "-d", body_json,
+                 "--max-time", "90"],
+                capture_output=True,
+            )
+            if result.returncode != 0:
+                sys.exit(f"curl error (exit {result.returncode}): {result.stderr.decode()}")
+            return result.stdout
+
+        raw = _curl_post(
+            req_params.url,
+            f"Bearer {api_key}",
+            json.dumps(req_params.json),
+        )
+
+        # Response is either raw binary or JSON with a URL/b64 field
+        if raw[:4] in (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'RIFF'):
+            img_bytes = raw
+        else:
+            try:
+                resp_json = json.loads(raw)
+            except Exception:
+                sys.exit(f"HuggingFace: unexpected response (not image, not JSON): {raw[:120]!r}")
+            # fal-ai: {"images": [{"url": "...", ...}]}
+            if "images" in resp_json and resp_json["images"]:
+                img_url = resp_json["images"][0].get("url") or resp_json["images"][0].get("b64_json")
+                if img_url and img_url.startswith("http"):
+                    dl = _sp.run(["curl", "-sL", img_url, "--max-time", "60"], capture_output=True)
+                    img_bytes = dl.stdout
+                elif img_url:
+                    img_bytes = _b64.b64decode(img_url)
+                else:
+                    sys.exit(f"HuggingFace: no url or b64_json in images[0]: {resp_json['images'][0]}")
+            # OpenAI-style: {"data": [{"url": "...", "b64_json": "..."}]}
+            elif "data" in resp_json and resp_json["data"]:
+                item = resp_json["data"][0]
+                if "b64_json" in item:
+                    img_bytes = _b64.b64decode(item["b64_json"])
+                elif "url" in item:
+                    dl = _sp.run(["curl", "-sL", item["url"], "--max-time", "60"], capture_output=True)
+                    img_bytes = dl.stdout
+                else:
+                    sys.exit(f"HuggingFace: no url or b64_json in data[0]: {item}")
+            elif "error" in resp_json:
+                sys.exit(f"HuggingFace API error ({hf_provider}): {resp_json['error']}")
+            else:
+                sys.exit(f"HuggingFace: unrecognised response keys: {list(resp_json.keys())}")
 
     else:   # OpenAI-compatible: OpenAI, OpenRouter, NVIDIA, Together, etc.
         api_base = (_os.environ.get("MASCOT_IMAGE_API_BASE", "https://api.openai.com/v1")
@@ -292,7 +349,12 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
                       for i in range(n_colors)]
 
     # Assign letters (skip I and O — too similar to 1 and 0)
-    letters = [c for c in "ABCDEFGHJKLMNPQRSTUVWXYZ"][:n_colors]
+    # 48-char alphabet: uppercase + lowercase, skipping I/O/i/o (too similar to 1/0)
+    _alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjklmnpqrstuvwxyz"
+    if n_colors > len(_alphabet):
+        print(f"Warning: --colors {n_colors} exceeds max {len(_alphabet)}; clamping", file=sys.stderr)
+        n_colors = len(_alphabet)
+    letters = list(_alphabet[:n_colors])
     palette_map = dict(zip(letters, palette_colors))
 
     # Build grid
