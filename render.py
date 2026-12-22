@@ -414,6 +414,7 @@ def design_to_png(design_path, scale=10, transparent=False):
     transparent=True   fully transparent bg (good for Kitty inline display;
                        the terminal background shows through naturally)
     """
+    from PIL import Image
     palette = {}
     rows = []
     with open(design_path) as f:
