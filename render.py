@@ -126,7 +126,7 @@ def resize_grid(grid, target_cols, target_pixel_rows):
     return new_grid
 
 
-def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220):
+def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220, dither=False):
     """Generate a pixel-art-optimized reference image via any OpenAI-compatible Images API.
 
     Provider is selected via environment variables — no code change needed to switch:
@@ -207,18 +207,21 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         tmp_path = tmp.name
 
     print(f"Converting to {target_cols}×{target_pixel_rows} pixel grid …", file=sys.stderr)
-    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold)
+    image_to_design(tmp_path, target_cols, target_pixel_rows, n_colors, bg_threshold, dither)
     _os.unlink(tmp_path)
 
 
-def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200):
+def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_threshold=200, dither=False):
     """Convert any image to mascot design format via PIL color quantization.
 
     Steps:
       1. Resize image to target_cols × target_pixel_rows pixels (LANCZOS)
       2. Near-white / low-alpha pixels → transparent '.'
       3. Quantize remaining pixels into n_colors palette entries (median-cut)
-      4. Map every foreground pixel to nearest palette entry
+      4a. (default)  Nearest-neighbor: map each fg pixel to its closest palette entry
+      4b. (--dither) Floyd-Steinberg: quantize with error diffusion across the grid,
+          simulating gradients by mixing adjacent palette colors spatially.
+          Use with --colors 16 or higher for best results on photographs.
       5. Print design file to stdout
     """
     try:
@@ -241,13 +244,13 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
     if not fg_pixels:
         sys.exit("No foreground pixels found — try lowering --bg-threshold (default 200)")
 
-    # Build a compact image of fg pixels for PIL quantization
+    # Derive palette from foreground pixels only (keeps bg white from dominating)
     side = max(1, math.ceil(math.sqrt(len(fg_pixels))))
     padded = fg_pixels + [fg_pixels[-1]] * (side * side - len(fg_pixels))
     fg_img = Image.new("RGB", (side, side))
     fg_img.putdata(padded)
-    q = fg_img.quantize(colors=n_colors)
-    pal_flat = q.getpalette()
+    q_palette = fg_img.quantize(colors=n_colors, dither=Image.Dither.NONE)
+    pal_flat = q_palette.getpalette()
     palette_colors = [(pal_flat[i * 3], pal_flat[i * 3 + 1], pal_flat[i * 3 + 2])
                       for i in range(n_colors)]
 
@@ -255,25 +258,43 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
     letters = [c for c in "ABCDEFGHJKLMNPQRSTUVWXYZ"][:n_colors]
     palette_map = dict(zip(letters, palette_colors))
 
-    def nearest(r, g, b):
-        return min(palette_map, key=lambda l: (
-            (r - palette_map[l][0]) ** 2 +
-            (g - palette_map[l][1]) ** 2 +
-            (b - palette_map[l][2]) ** 2
-        ))
-
     # Build grid
     grid_rows = []
-    for y in range(target_pixel_rows):
-        row = []
-        for x in range(target_cols):
-            idx = y * target_cols + x
-            if bg_mask[idx]:
-                row.append(".")
-            else:
-                r, g, b, _ = rgba[idx]
-                row.append(nearest(r, g, b))
-        grid_rows.append("".join(row))
+    if dither:
+        # Floyd-Steinberg: apply derived palette to the full spatial image with
+        # error diffusion — adjacent pixels compensate for quantization error,
+        # simulating gradients even with a small palette.
+        full_rgb = img.convert("RGB")
+        q_full = full_rgb.quantize(palette=q_palette, dither=Image.Dither.FLOYDSTEINBERG)
+        q_data = list(q_full.getdata())  # palette indices into our n_colors palette
+        for y in range(target_pixel_rows):
+            row = []
+            for x in range(target_cols):
+                idx = y * target_cols + x
+                if bg_mask[idx]:
+                    row.append(".")
+                else:
+                    palette_idx = q_data[idx] % n_colors  # clamp; PIL pads to 256
+                    row.append(letters[palette_idx])
+            grid_rows.append("".join(row))
+    else:
+        # Nearest-neighbor: each pixel independently to its closest palette entry
+        def nearest(r, g, b):
+            return min(palette_map, key=lambda l: (
+                (r - palette_map[l][0]) ** 2 +
+                (g - palette_map[l][1]) ** 2 +
+                (b - palette_map[l][2]) ** 2
+            ))
+        for y in range(target_pixel_rows):
+            row = []
+            for x in range(target_cols):
+                idx = y * target_cols + x
+                if bg_mask[idx]:
+                    row.append(".")
+                else:
+                    r, g, b, _ = rgba[idx]
+                    row.append(nearest(r, g, b))
+            grid_rows.append("".join(row))
 
     stem = Path(image_path).stem
     print(f"# {stem} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
@@ -334,6 +355,9 @@ def main():
     scale = int(pop_flag("--scale") or 1)
     n_colors = int(pop_flag("--colors") or 8)
     bg_threshold = int(pop_flag("--bg-threshold") or 200)
+    dither = "--dither" in args
+    if dither:
+        args.remove("--dither")
     target_size = None
 
     quality = pop_flag("--quality")
@@ -353,7 +377,7 @@ def main():
     if description:
         if not target_size:
             target_size = (48, 40)
-        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold)
+        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold, dither)
         return
 
     # Mode: image → design
@@ -361,7 +385,7 @@ def main():
     if image_path:
         if not target_size:
             target_size = (48, 40)   # default: 48 cols × 20 terminal rows
-        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold)
+        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither)
         return
 
     # Mode: render design
