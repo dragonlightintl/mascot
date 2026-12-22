@@ -127,40 +127,56 @@ def resize_grid(grid, target_cols, target_pixel_rows):
 
 
 def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, bg_threshold=220):
-    """Generate a pixel-art-optimized reference image via OpenAI Images API, then convert.
+    """Generate a pixel-art-optimized reference image via any OpenAI-compatible Images API.
 
-    Prompts the generator for flat colors, clean background, and bold outlines —
-    the properties that make PIL quantization produce clean pixel art.
-    Requires OPENAI_API_KEY in environment.
+    Provider is selected via environment variables — no code change needed to switch:
+      MASCOT_IMAGE_API_KEY   API key  (falls back to OPENAI_API_KEY)
+      MASCOT_IMAGE_API_BASE  Base URL (default: https://api.openai.com/v1)
+      MASCOT_IMAGE_MODEL     Model    (default: dall-e-3)
+
+    Compatible providers:
+      OpenAI   — https://api.openai.com/v1          dall-e-3 / gpt-image-1
+      Together — https://api.together.xyz/v1         black-forest-labs/FLUX.1-schnell (free)
+      NVIDIA   — https://ai.api.nvidia.com/v1        stabilityai/stable-diffusion-xl-base-1.0
     """
     import urllib.request
     import urllib.error
     import json
     import tempfile
+    import base64
     import os as _os
 
-    api_key = _os.environ.get("OPENAI_API_KEY", "")
+    api_key = (_os.environ.get("MASCOT_IMAGE_API_KEY")
+               or _os.environ.get("OPENAI_API_KEY", ""))
+    api_base = (_os.environ.get("MASCOT_IMAGE_API_BASE", "https://api.openai.com/v1")
+                .rstrip("/"))
+    model = _os.environ.get("MASCOT_IMAGE_MODEL", "dall-e-3")
+
     if not api_key:
-        sys.exit("OPENAI_API_KEY is required for mascot create. Set it in your environment.")
+        sys.exit(
+            "No API key found for mascot create.\n"
+            "Set one of: MASCOT_IMAGE_API_KEY, OPENAI_API_KEY\n"
+            "Or add it to ~/.config/mascot/.env"
+        )
 
     # Pixel-art-optimized prompt wrapper
     full_prompt = (
         f"{description}, flat colors, solid fills, clean white background, centered, "
-        "bold black outlines, simple pixel art style, no gradients, no shadows, no texture, "
-        "vector icon style, 2D, symmetrical, vibrant"
+        "bold outlines, simple pixel art style, no gradients, no shadows, no texture, "
+        "vector icon style, 2D, vibrant"
     )
 
     payload = json.dumps({
-        "model": "dall-e-3",
+        "model": model,
         "prompt": full_prompt,
         "n": 1,
         "size": "1024x1024",
-        "quality": "standard",
         "response_format": "b64_json",
     }).encode()
 
+    endpoint = f"{api_base}/images/generations"
     req = urllib.request.Request(
-        "https://api.openai.com/v1/images/generations",
+        endpoint,
         data=payload,
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -168,16 +184,23 @@ def create_from_prompt(description, target_cols, target_pixel_rows, n_colors=8, 
         },
     )
 
-    print(f"Generating reference image for: {description!r} …", file=sys.stderr)
+    print(f"Generating reference: {description!r} via {api_base} ({model}) …", file=sys.stderr)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=90) as resp:
             result = json.load(resp)
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")
-        sys.exit(f"OpenAI API error {e.code}: {body}")
+        sys.exit(f"Image API error {e.code} from {api_base}: {body}")
 
-    import base64
-    img_bytes = base64.b64decode(result["data"][0]["b64_json"])
+    # Support both b64_json and url response formats
+    item = result["data"][0]
+    if "b64_json" in item:
+        img_bytes = base64.b64decode(item["b64_json"])
+    elif "url" in item:
+        with urllib.request.urlopen(item["url"], timeout=30) as r:
+            img_bytes = r.read()
+    else:
+        sys.exit(f"Unrecognised image response format: {list(item.keys())}")
 
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp.write(img_bytes)
