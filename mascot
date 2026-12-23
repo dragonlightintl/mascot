@@ -66,8 +66,10 @@ case "$1" in
     if command -v chafa >/dev/null 2>&1; then
       tmpfile=$(mktemp /tmp/mascot-preview-XXXXX.png)
       trap 'rm -f "$tmpfile"' EXIT INT TERM
+      _size="80x40"
       MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --export-png "$tmpfile" \
-        && chafa --format kitty --size=80x40 "$tmpfile"
+        && chafa --format kitty --size="$_size" "$tmpfile" \
+        && printf '\n%.0s' $(seq 1 "${_size#*x}")
     else
       MASCOT_DESIGNS_DIR="$MASCOT_DIR" python3 "$RENDERER" "$name" --preview "$@"
     fi

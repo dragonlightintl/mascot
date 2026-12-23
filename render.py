@@ -720,8 +720,25 @@ def display_kitty(img_or_path, position=None):
         sys.stdout.write('\x1b8')   # DEC restore cursor
         sys.stdout.flush()
     else:
-        sys.stdout.buffer.write(b'\n')
-        sys.stdout.buffer.flush()
+        # Advance cursor past image (Kitty protocol doesn't move cursor)
+        img_rows = 1
+        try:
+            import struct as _st, fcntl as _fc, termios as _tm
+            ws = _st.unpack('HHHH', _fc.ioctl(
+                sys.stdout.fileno(), _tm.TIOCGWINSZ, b'\x00' * 8))
+            if ws[3] > 0 and ws[0] > 0:
+                cell_h = ws[3] / ws[0]
+                if hasattr(img_or_path, 'size'):
+                    img_h = img_or_path.size[1]
+                else:
+                    from PIL import Image as _PILImg
+                    with _PILImg.open(img_or_path) as _ti:
+                        img_h = _ti.size[1]
+                img_rows = int(img_h / cell_h) + 1
+        except Exception:
+            pass
+        sys.stdout.write('\n' * img_rows)
+        sys.stdout.flush()
 
 
 def get_designs_dir():

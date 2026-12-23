@@ -1,10 +1,14 @@
-# mascot
+<p align="center">
+  <img src="assets/mascot.png" width="200" alt="mascot">
+</p>
 
-Terminal pixel art in Unicode half-blocks with 24-bit RGB color.
+<h1 align="center">mascot</h1>
 
-Design characters in a plain-text grid, render them as pixel art in any true-color terminal. Each pair of pixel rows becomes one terminal row using `▀` / `▄` half-block characters with 24-bit RGB — one pixel per half-cell.
-
-Generate new designs from text prompts via AI image providers (free tier available, no signup required), or hand-craft them in your editor.
+<p align="center">
+  Terminal pixel art in Unicode half-blocks with 24-bit RGB color.<br>
+  Design characters in a plain-text grid, render them in any true-color terminal.<br>
+  Generate new designs from text prompts via AI, or hand-craft them in your editor.
+</p>
 
 ## Install
 
@@ -152,6 +156,7 @@ PALETTE V 155,55,235     # violet
 
 | Name | Description |
 |------|-------------|
+| `chameleon` | Panther chameleon — rainbow iridescent scales, spiral tail |
 | `clover` | Four-leaf clover — heart-shaped leaves, green stem |
 | `clover-v2` | Four-leaf clover v2 — redesigned from photo reference |
 | `clover-photo` | Four-leaf clover — generated from image (64×64) |
