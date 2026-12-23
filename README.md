@@ -39,7 +39,7 @@ mascot preview <name>                         # Kitty inline image (auto-clears 
 mascot preview <name> --position top-right    # position: top-right, center, left
 mascot clear                                  # clear any stuck Kitty inline image
 
-mascot create "a fire dragon" --quality 32bit --colors 16 --out dragon
+mascot create "a fire dragon" --out dragon
                                               # AI text prompt → pixel art design
 mascot from-image photo.png --quality 16bit --colors 8 --out name
                                               # photo → pixel art design
@@ -74,15 +74,22 @@ mascot preview goblin --position left         # at cursor (same as default)
 `mascot create` generates a reference image from a text prompt, then converts it to a pixel art design file.
 
 ```sh
-mascot create "a fire-breathing dragon" --quality 32bit --colors 16 --out dragon
+mascot create "a fire-breathing dragon" --out dragon
 ```
 
 Options:
 - `--quality <preset>` — grid resolution (see presets above; default: 48×40)
-- `--colors <N>` — palette size (default: 8)
+- `--colors <N>` — palette size (default: 32)
 - `--out <name>` — save to `~/.config/mascot/<name>.txt` and render immediately
 - `--dither` — Floyd-Steinberg error diffusion (better for photographs)
-- `--no-outline` — skip outline injection (darkest-colour border between regions)
+- `--outline` — add outline injection (darkest-colour border between regions)
+
+### Tips for best results
+
+- **More colors = more detail.** Use `--colors 24` or `--colors 32` for subjects with gradients or many hues.
+- **Higher quality = sharper features.** Use `--quality 64bit` for showcase pieces. The default (`32bit`) is a good balance.
+- **Describe color, not style.** The prompt already adds pixel art style directives. Focus your description on the subject and its colors: "a panther chameleon with rainbow iridescent scales shifting from blue to green to orange" beats "a pixel art chameleon."
+- **Strong silhouettes win.** Subjects with distinctive shapes (horns, tails, wings, crests) survive quantization better than blobby shapes.
 
 ### Provider ladder
 

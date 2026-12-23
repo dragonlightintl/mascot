@@ -29,10 +29,15 @@ set +a
 case "$1" in
   ""|list)
     echo "Available designs:"
+    _cols=$(tput cols 2>/dev/null || echo 80)
+    _desc_max=$((_cols - 22))
     for f in "$MASCOT_DIR"/*.txt; do
       [ -f "$f" ] || continue
       name=$(basename "$f" .txt)
       desc=$(grep '^#' "$f" | head -1 | sed 's/^# //')
+      if [ ${#desc} -gt "$_desc_max" ]; then
+        desc="$(echo "$desc" | cut -c1-"$_desc_max")…"
+      fi
       printf "  %-18s  %s\n" "$name" "$desc"
     done
     echo ""
@@ -44,7 +49,7 @@ case "$1" in
     echo "  mascot <name> --quality 16bit   render at named quality (8bit/16bit/32bit/64bit)"
     echo "  mascot edit <name>              open in \$EDITOR"
     echo "  mascot new <name>              scaffold a new 24×20 blank"
-    echo "  mascot create \"dragon\" --quality 16bit --out dragon  text → AI image → pixel art"
+    echo "  mascot create \"dragon\" --out dragon            text → AI image → pixel art"
     echo "  mascot from-image <img> --quality 16bit --out name   photo → pixel art"
     echo "  mascot preview <name>           Kitty inline image (auto-clears previous image)"
     echo "  mascot clear                    clear any stuck Kitty inline image from the terminal"

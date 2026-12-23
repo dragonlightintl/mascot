@@ -590,7 +590,8 @@ def image_to_design(image_path, target_cols, target_pixel_rows, n_colors=8, bg_t
         grid_rows = add_outline_to_grid(grid_rows, palette_map)
 
     label = name if name else Path(image_path).stem
-    print(f"# {label} — generated from image at {target_cols}x{target_pixel_rows} pixels (={target_pixel_rows // 2} terminal rows)")
+    short_label = label[:60].rstrip() + ("…" if len(label) > 60 else "")
+    print(f"# {short_label} [{target_cols}x{target_pixel_rows}]")
     if not name:
         print(f"# Source: {image_path}")
     print("PALETTE . 0,0,0,0")
@@ -787,14 +788,14 @@ def main():
         return None
 
     scale = int(pop_flag("--scale") or 1)
-    n_colors = int(pop_flag("--colors") or 8)
+    n_colors = int(pop_flag("--colors") or 32)
     bg_threshold = int(pop_flag("--bg-threshold") or 200)
     dither = "--dither" in args
     if dither:
         args.remove("--dither")
-    no_outline = "--no-outline" in args
-    if no_outline:
-        args.remove("--no-outline")
+    add_outline = "--outline" in args
+    if add_outline:
+        args.remove("--outline")
     target_size = None
 
     quality = pop_flag("--quality")
@@ -817,16 +818,16 @@ def main():
     description = pop_flag("--create")
     if description:
         if not target_size:
-            target_size = (48, 40)
-        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=not no_outline)
+            target_size = (128, 128)
+        create_from_prompt(description, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=add_outline)
         return
 
     # Mode: image → design
     image_path = pop_flag("--from-image")
     if image_path:
         if not target_size:
-            target_size = (48, 40)   # default: 48 cols × 20 terminal rows
-        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=not no_outline)
+            target_size = (128, 128)
+        image_to_design(image_path, target_size[0], target_size[1], n_colors, bg_threshold, dither, outline=add_outline)
         return
 
     # Mode: export design to PNG file (used by mascot preview via chafa)
